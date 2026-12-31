@@ -191,8 +191,12 @@ function convertNode(schema: JsonSchema, defs: Defs, stack: Set<string>): TSchem
       const supported = new Set<string>(["type", "properties", "required", ...OBJECT_OPT_KEYS]);
       if (
         Object.keys(schema).some((key) => !supported.has(key)) ||
-        (Array.isArray(schema.required) && schema.required.some((key) => !Object.prototype.hasOwnProperty.call(properties, String(key))))
-      ) return Type.Unknown(schema as SchemaOptions);
+        (Array.isArray(schema.required) &&
+          schema.required.some(
+            (key) => !Object.prototype.hasOwnProperty.call(properties, String(key)),
+          ))
+      )
+        return Type.Unknown(schema as SchemaOptions);
       return convertObject(schema, defs, stack);
     }
     return leafForType(type, schema);
@@ -235,7 +239,11 @@ function convertArray(schema: JsonSchema, defs: Defs, stack: Set<string>): TSche
     return Type.Unknown(schema as SchemaOptions);
   }
   const itemNode =
-    items === false ? Type.Never() : isJsonObject(items) ? convertNode(items, defs, stack) : Type.Unknown();
+    items === false
+      ? Type.Never()
+      : isJsonObject(items)
+        ? convertNode(items, defs, stack)
+        : Type.Unknown();
   return Type.Array(itemNode, pick<ArrayOptions>(schema, ARRAY_OPT_KEYS));
 }
 

@@ -173,7 +173,9 @@ describe("inputSchemaToTypeBox - shape", () => {
     });
     expect(json(t).properties.required).toEqual(required);
     expect(json(t).properties.propertyNames).toEqual(propertyNames);
-    expect(() => Value.Assert(t, { required: { city: "Beijing" }, propertyNames: { label: 1 } })).not.toThrow();
+    expect(() =>
+      Value.Assert(t, { required: { city: "Beijing" }, propertyNames: { label: 1 } }),
+    ).not.toThrow();
   });
 
   it("retains nullable empty-array semantics for items:false", () => {
