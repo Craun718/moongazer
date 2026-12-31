@@ -550,7 +550,6 @@ export function createAgent(options: AgentOptions): Agent {
             const outcomes = await Promise.all(
               roundCalls.map((call) => executeCall(call, executionTools)),
             );
-            throwIfAborted();
             for (let index = 0; index < roundCalls.length; index += 1) {
               const call = roundCalls[index]!;
               const outcome = outcomes[index]!;
