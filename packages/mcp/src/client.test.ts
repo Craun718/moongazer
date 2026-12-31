@@ -170,38 +170,41 @@ describe("createMcpClient", () => {
     });
   });
 
-  it("resumes a disconnected 2025-11-25 SSE request with Last-Event-ID", async () => {
-    const finalResponse = {
-      jsonrpc: "2.0",
-      id: 2,
-      result: { tools: [{ name: "forecast", inputSchema: { type: "object", properties: {} } }] },
-    };
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(
-        jsonResponse({
-          jsonrpc: "2.0",
-          id: 1,
-          result: { protocolVersion: "2025-11-25", serverInfo: { name: "weather" } },
-        }),
-      )
-      .mockResolvedValueOnce(new Response(null, { status: 202 }))
-      .mockResolvedValueOnce(sseResponse("retry: 1\nid: stream-1\n\n"))
-      .mockResolvedValueOnce(sseResponse(`data: ${JSON.stringify(finalResponse)}\n\n`));
+  it.each(["", "data:\n"])(
+    "resumes a disconnected 2025-11-25 SSE request with Last-Event-ID (%s)",
+    async (data) => {
+      const finalResponse = {
+        jsonrpc: "2.0",
+        id: 2,
+        result: { tools: [{ name: "forecast", inputSchema: { type: "object", properties: {} } }] },
+      };
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(
+          jsonResponse({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { protocolVersion: "2025-11-25", serverInfo: { name: "weather" } },
+          }),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 202 }))
+        .mockResolvedValueOnce(sseResponse(`retry: 1\nid: stream-1\n${data}\n`))
+        .mockResolvedValueOnce(sseResponse(`data: ${JSON.stringify(finalResponse)}\n\n`));
 
-    const source = await createMcpClient({
-      url: "https://mcp.example.com/mcp",
-      protocolVersion: "2025-11-25",
-      fetch,
-    });
-    await expect(source.list({ signal: new AbortController().signal })).resolves.toHaveLength(1);
+      const source = await createMcpClient({
+        url: "https://mcp.example.com/mcp",
+        protocolVersion: "2025-11-25",
+        fetch,
+      });
+      await expect(source.list({ signal: new AbortController().signal })).resolves.toHaveLength(1);
 
-    const calls = fetch.mock.calls;
-    expect(calls).toHaveLength(4);
-    expect(calls[3]?.[1]?.method).toBe("GET");
-    expect(new Headers(calls[3]?.[1]?.headers).get("Last-Event-ID")).toBe("stream-1");
-    expect(new Headers(calls[3]?.[1]?.headers).get("Accept")).toBe("text/event-stream");
-  });
+      const calls = fetch.mock.calls;
+      expect(calls).toHaveLength(4);
+      expect(calls[3]?.[1]?.method).toBe("GET");
+      expect(new Headers(calls[3]?.[1]?.headers).get("Last-Event-ID")).toBe("stream-1");
+      expect(new Headers(calls[3]?.[1]?.headers).get("Accept")).toBe("text/event-stream");
+    },
+  );
 
   it("speaks stateless 2026 MCP with per-request metadata and mirrored headers", async () => {
     const fetch = vi
