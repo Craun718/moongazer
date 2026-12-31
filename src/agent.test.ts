@@ -627,6 +627,79 @@ describe("createAgent", () => {
     }
   });
 
+  it.each([1, 6])("stops after a tool ignores cancellation (maxSteps=%i)", async (maxSteps) => {
+    let start!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const requests: string[][] = [];
+    const status = vi.fn();
+    const agent = createAgent({
+      maxSteps,
+      transport: scriptedTransport(
+        [
+          [{ type: "tool_calls", calls: [{ id: "1", name: "slow", arguments: "{}" }] }],
+          [{ type: "content", delta: "unexpected" }],
+        ],
+        requests,
+      ),
+      tools: [
+        {
+          name: "slow",
+          description: "",
+          parameters: Type.Object({}),
+          execute: async () => {
+            start();
+            await gate;
+            return "ok";
+          },
+        },
+      ],
+      hooks: {
+        onRunEnd: ({ status: value }) => {
+          status(value);
+        },
+      },
+    });
+    const events: AgentEvent[] = [];
+    const handle = agent.run({ messages: [] });
+    handle.subscribe((event) => events.push(event));
+    await started;
+    handle.stop();
+    finish();
+    await vi.waitFor(() => expect(status).toHaveBeenCalledWith("abort"));
+    expect(requests).toHaveLength(1);
+    expect(events.filter((e) => ["done", "abort", "error"].includes(e.type))).toEqual([
+      { type: "abort" },
+    ]);
+  });
+
+  it("does not invoke transport when assistant_start subscriber stops", async () => {
+    const requests: string[][] = [];
+    const status = vi.fn();
+    const agent = createAgent({
+      transport: scriptedTransport([], requests),
+      hooks: {
+        onRunEnd: ({ status: value }) => {
+          status(value);
+        },
+      },
+    });
+    const events: AgentEvent[] = [];
+    const handle = agent.run({ messages: [] });
+    handle.subscribe((event) => {
+      events.push(event);
+      if (event.type === "assistant_start") handle.stop();
+    });
+    await vi.waitFor(() => expect(status).toHaveBeenCalledWith("abort"));
+    expect(requests).toHaveLength(0);
+    expect(events).toEqual([{ type: "assistant_start" }, { type: "abort" }]);
+  });
+
   it("surfaces abort during tool execution as abort, not error", async () => {
     let toolStarted!: () => void;
     const started = new Promise<void>((r) => {
