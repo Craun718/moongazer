@@ -53,13 +53,12 @@ function isStopResult(value: unknown): value is StopResult {
   return typeof value === "object" && value !== null && (value as { stop?: unknown }).stop === true;
 }
 
-/** Parse JSON tool-call arguments, tolerating empty/invalid payloads. */
 function parseArgs(raw: string): Record<string, unknown> {
   if (!raw) return {};
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    return {};
+    throw new Error("Invalid JSON tool-call arguments");
   }
 }
 
@@ -291,10 +290,11 @@ export function createAgent(options: AgentOptions): Agent {
         const executeCall = async (
           call: ToolCallPart,
           executionTools: Map<string, AgentTool>,
+          finishReason?: string,
         ): Promise<{ result: string; durationMs: number }> => {
           const startedAt = Date.now();
           const tool = executionTools.get(call.name);
-          let args = parseArgs(call.arguments);
+          let args: Record<string, unknown> = {};
           let error: unknown;
           let shortCircuited = false;
           let result: string | undefined;
@@ -307,6 +307,8 @@ export function createAgent(options: AgentOptions): Agent {
 
           try {
             throwIfAborted();
+            if (finishReason === "length") throw new Error("Tool call was truncated");
+            args = parseArgs(call.arguments);
             if (tool) args = prepareArgs(call.name, tool, args);
 
             for (const hook of beforeHooks) {
@@ -546,7 +548,7 @@ export function createAgent(options: AgentOptions): Agent {
 
             const results: string[] = [];
             const outcomes = await Promise.all(
-              roundCalls.map((call) => executeCall(call, executionTools)),
+              roundCalls.map((call) => executeCall(call, executionTools, finishReason)),
             );
             for (let index = 0; index < roundCalls.length; index += 1) {
               const call = roundCalls[index]!;
