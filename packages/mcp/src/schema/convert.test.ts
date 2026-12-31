@@ -122,6 +122,35 @@ describe("inputSchemaToTypeBox - shape", () => {
     });
   });
 
+  it("validates nested objects, object array items and resolved refs", () => {
+    const address = {
+      type: "object",
+      properties: { city: { type: "string" }, country: { type: "string", default: "CN" } },
+      required: ["city"],
+    };
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      $defs: { Address: address },
+      properties: {
+        addr: address,
+        rows: { type: "array", items: { $ref: "#/$defs/Address" } },
+        optional: { ...address, type: ["object", "null"] },
+      },
+      required: ["addr", "rows"],
+    });
+    expect(() => Value.Assert(t, { addr: {}, rows: [] })).toThrow();
+    expect(() => Value.Assert(t, { addr: 7, rows: [] })).toThrow();
+    expect(() => Value.Assert(t, { addr: { city: "Beijing" }, rows: [{ city: 7 }] })).toThrow();
+    const args = Value.Default(t, { addr: { city: "Beijing" }, rows: [{ city: "Shanghai" }] });
+    expect(args).toEqual({
+      addr: { city: "Beijing", country: "CN" },
+      rows: [{ city: "Shanghai", country: "CN" }],
+    });
+    expect(() => Value.Assert(t, args)).not.toThrow();
+    expect(() => Value.Assert(t, { ...(args as object), optional: null })).not.toThrow();
+    expect(() => Value.Assert(t, { ...(args as object), optional: {} })).toThrow();
+  });
+
   it("preserves additionalProperties:false", () => {
     const t = inputSchemaToTypeBox({
       type: "object",
