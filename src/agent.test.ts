@@ -660,8 +660,8 @@ describe("createAgent", () => {
         },
       ],
       hooks: {
-        onRunEnd: ({ status: value }) => {
-          status(value);
+        onRunEnd: ({ status: value, messages }) => {
+          status(value, messages);
         },
       },
     });
@@ -671,7 +671,15 @@ describe("createAgent", () => {
     await started;
     handle.stop();
     finish();
-    await vi.waitFor(() => expect(status).toHaveBeenCalledWith("abort"));
+    await vi.waitFor(() =>
+      expect(status).toHaveBeenCalledWith("abort", [
+        expect.objectContaining({ role: "assistant" }),
+        { role: "tool", toolCallId: "1", content: "ok" },
+      ]),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "tool_result", id: "1", result: "ok" }),
+    );
     expect(requests).toHaveLength(1);
     expect(events.filter((e) => ["done", "abort", "error"].includes(e.type))).toEqual([
       { type: "abort" },
