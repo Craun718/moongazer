@@ -175,7 +175,7 @@ function convertNode(schema: JsonSchema, defs: Defs, stack: Set<string>): TSchem
   // `type: ["string", "null"]` etc. -> union of the listed types. Each member
   // gets a single `type` so constraints (minLength, ...) land on the right leaf.
   if (Array.isArray(type)) {
-    const members = type.map((t) => leafForType(String(t), { ...schema, type: String(t) }));
+    const members = type.map((t) => convertNode({ ...schema, type: String(t) }, defs, stack));
     return members.length === 0
       ? Type.Unknown(annotations(schema))
       : members.length === 1
@@ -185,6 +185,7 @@ function convertNode(schema: JsonSchema, defs: Defs, stack: Set<string>): TSchem
 
   if (typeof type === "string") {
     if (type === "array") return convertArray(schema, defs, stack);
+    if (type === "object") return convertObject(schema, defs, stack);
     return leafForType(type, schema);
   }
 
