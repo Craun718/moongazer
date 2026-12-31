@@ -185,7 +185,16 @@ function convertNode(schema: JsonSchema, defs: Defs, stack: Set<string>): TSchem
 
   if (typeof type === "string") {
     if (type === "array") return convertArray(schema, defs, stack);
-    if (type === "object") return convertObject(schema, defs, stack);
+    if (type === "object") {
+      // Fall back to the original schema when Type.Object would drop constraints.
+      const properties = isJsonObject(schema.properties) ? schema.properties : {};
+      const supported = new Set<string>(["type", "properties", "required", ...OBJECT_OPT_KEYS]);
+      if (
+        Object.keys(schema).some((key) => !supported.has(key)) ||
+        (Array.isArray(schema.required) && schema.required.some((key) => !Object.prototype.hasOwnProperty.call(properties, String(key))))
+      ) return Type.Unknown(schema as SchemaOptions);
+      return convertObject(schema, defs, stack);
+    }
     return leafForType(type, schema);
   }
 
@@ -225,7 +234,8 @@ function convertArray(schema: JsonSchema, defs: Defs, stack: Set<string>): TSche
     // keep the schema verbatim so it round-trips to the model.
     return Type.Unknown(schema as SchemaOptions);
   }
-  const itemNode = isJsonObject(items) ? convertNode(items, defs, stack) : Type.Unknown(); // missing/true `items` -> any element allowed
+  const itemNode =
+    items === false ? Type.Never() : isJsonObject(items) ? convertNode(items, defs, stack) : Type.Unknown();
   return Type.Array(itemNode, pick<ArrayOptions>(schema, ARRAY_OPT_KEYS));
 }
 
@@ -242,7 +252,11 @@ function convertObject(schema: JsonSchema, defs: Defs, stack: Set<string>): TObj
       : Type.Unknown({} as SchemaOptions);
     tProperties[key] = required.has(key) ? node : Type.Optional(node);
   }
-  return Type.Object(tProperties, pick<ObjectOptions>(schema, OBJECT_OPT_KEYS));
+  const options = pick<ObjectOptions>(schema, OBJECT_OPT_KEYS);
+  if (isJsonObject(schema.additionalProperties)) {
+    options.additionalProperties = convertNode(schema.additionalProperties, defs, stack);
+  }
+  return Type.Object(tProperties, options);
 }
 
 /**

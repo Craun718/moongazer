@@ -151,6 +151,41 @@ describe("inputSchemaToTypeBox - shape", () => {
     expect(() => Value.Assert(t, { ...(args as object), optional: {} })).toThrow();
   });
 
+  it("validates schema-valued additionalProperties recursively", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: {
+        labels: { type: "object", additionalProperties: { type: "string" } },
+        closed: { type: "object", additionalProperties: false },
+      },
+    });
+    expect(() => Value.Assert(t, { labels: { en: "hello" }, closed: {} })).not.toThrow();
+    expect(() => Value.Assert(t, { labels: { en: 1 } })).toThrow();
+    expect(() => Value.Assert(t, { closed: { extra: 1 } })).toThrow();
+  });
+
+  it("preserves unsupported nested object constraints in the model schema", () => {
+    const required = { type: "object", required: ["city"] };
+    const propertyNames = { type: "object", propertyNames: { pattern: "^[a-z]+$" } };
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: { required, propertyNames },
+    });
+    expect(json(t).properties.required).toEqual(required);
+    expect(json(t).properties.propertyNames).toEqual(propertyNames);
+    expect(() => Value.Assert(t, { required: { city: "Beijing" }, propertyNames: { label: 1 } })).not.toThrow();
+  });
+
+  it("retains nullable empty-array semantics for items:false", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: { empty: { type: ["array", "null"], items: false } },
+    });
+    expect(() => Value.Assert(t, { empty: [] })).not.toThrow();
+    expect(() => Value.Assert(t, { empty: null })).not.toThrow();
+    expect(() => Value.Assert(t, { empty: [1] })).toThrow();
+  });
+
   it("preserves additionalProperties:false", () => {
     const t = inputSchemaToTypeBox({
       type: "object",
