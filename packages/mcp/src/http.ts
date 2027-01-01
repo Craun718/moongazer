@@ -297,7 +297,8 @@ function parseSse(text: string): SsePayload {
         if (Number.isFinite(parsed) && parsed >= 0) retry = parsed;
       } else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
     }
-    if (data.length > 0) messages.push(JSON.parse(data.join("\n")) as JsonRpcMessage);
+    const payload = data.join("\n");
+    if (payload.trim()) messages.push(JSON.parse(payload) as JsonRpcMessage);
   }
   return { messages, lastEventId, retry };
 }
