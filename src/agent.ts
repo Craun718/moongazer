@@ -441,6 +441,7 @@ export function createAgent(options: AgentOptions): Agent {
           }
 
           for (;;) {
+            throwIfAborted();
             steps += 1;
 
             // Re-list any sources that reported invalidation since the last round.
@@ -473,6 +474,7 @@ export function createAgent(options: AgentOptions): Agent {
             const executionTools = new Map(requestTools.map((tool) => [tool.name, tool]));
 
             emitter.emit({ type: "assistant_start" });
+            throwIfAborted();
 
             let roundContent = "";
             let roundCalls: ToolCallPart[] = [];
@@ -562,6 +564,7 @@ export function createAgent(options: AgentOptions): Agent {
               });
             }
 
+            throwIfAborted();
             if (steps >= maxSteps) {
               markEnd("done");
               break;
