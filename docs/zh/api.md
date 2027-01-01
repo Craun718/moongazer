@@ -172,6 +172,7 @@ interface ToolHooks<T extends TObject = TObject> {
 关键规则：
 
 - Hook 输入使用 readonly 数组；需要修改时返回替换数组，不要原地修改入参。
+- 模型响应因长度限制截断时，不执行其工具调用，除非 `afterModelResponse` 显式返回相同 ID 和名称、且修复了原有非法 JSON 的非空参数。原本看似完整的参数仍拒绝执行，修复后的参数仍经过常规校验和执行 hooks。
 - `beforeModelRequest` 的 messages 只影响本次 provider 请求，不写入 canonical transcript。
 - `beforeModelRequest` 的 tools 同时用于模型可见列表和实际执行查找。
 - Hook 返回的工具列表不允许重复 name。

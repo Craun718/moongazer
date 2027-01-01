@@ -62,6 +62,16 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
+function hasMalformedArgs(raw: string): boolean {
+  if (!raw.trim()) return false;
+  try {
+    parseArgs(raw);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Apply schema defaults, then strictly validate the model's arguments.
  *
@@ -504,6 +514,9 @@ export function createAgent(options: AgentOptions): Agent {
               content: roundContent || null,
               toolCalls: roundCalls.length > 0 ? roundCalls : undefined,
             };
+            const originalCalls =
+              finishReason === "length" ? roundCalls.map((call) => ({ ...call })) : [];
+            let replacements: ToolCallPart[] = [];
             let finalCalls = [...roundCalls];
             for (const hook of getHooks("afterModelResponse")) {
               const outcome = await hook({
@@ -530,6 +543,12 @@ export function createAgent(options: AgentOptions): Agent {
                   toolCalls: finalCalls.length > 0 ? finalCalls : undefined,
                 };
               }
+              if (
+                finishReason === "length" &&
+                (outcome?.toolCalls !== undefined || outcome?.message?.toolCalls !== undefined)
+              ) {
+                replacements = finalCalls.map((call) => ({ ...call }));
+              }
             }
 
             const finalMessage: AgentMessage = {
@@ -548,7 +567,25 @@ export function createAgent(options: AgentOptions): Agent {
 
             const results: string[] = [];
             const outcomes = await Promise.all(
-              roundCalls.map((call) => executeCall(call, executionTools, finishReason)),
+              roundCalls.map((call) => {
+                // Only an explicitly returned correction of malformed JSON can
+                // clear the length guard; complete-looking original JSON stays rejected.
+                const originals = originalCalls.filter((original) => original.id === call.id);
+                const original = originals.length === 1 ? originals[0] : undefined;
+                const repaired =
+                  original &&
+                  original.name === call.name &&
+                  hasMalformedArgs(original.arguments) &&
+                  call.arguments.trim() !== "" &&
+                  call.arguments !== original.arguments &&
+                  replacements.some(
+                    (replacement) =>
+                      replacement.id === call.id &&
+                      replacement.name === call.name &&
+                      replacement.arguments === call.arguments,
+                  );
+                return executeCall(call, executionTools, repaired ? undefined : finishReason);
+              }),
             );
             for (let index = 0; index < roundCalls.length; index += 1) {
               const call = roundCalls[index]!;
