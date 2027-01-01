@@ -22,6 +22,37 @@ describe("inputSchemaToTypeBox - shape", () => {
     });
   });
 
+  it("preserves own property schemas in top-level and nested dictionaries", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        metadata: {
+          type: "object",
+          properties: { count: { type: "integer" }, label: { type: "string" } },
+          required: ["count"],
+        },
+      },
+      required: ["title", "metadata"],
+    });
+    expect(Object.getPrototypeOf(t.properties)).toBeNull();
+    expect(Object.getPrototypeOf(t.properties.metadata!.properties)).toBeNull();
+    expect(json(t)).toEqual({
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        metadata: {
+          type: "object",
+          properties: { count: { type: "integer" }, label: { type: "string" } },
+          required: ["count"],
+        },
+      },
+      required: ["title", "metadata"],
+    });
+    expect(() => Value.Assert(t, { title: "sample", metadata: { count: 1 } })).not.toThrow();
+    expect(() => Value.Assert(t, { title: "sample", metadata: {} })).toThrow();
+  });
+
   it("omits `required` when every property is optional", () => {
     const t = inputSchemaToTypeBox({
       type: "object",

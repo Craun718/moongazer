@@ -274,7 +274,7 @@ function convertObject(schema: JsonSchema, defs: Defs, stack: Set<string>): TObj
   const requiredList = Array.isArray(schema.required) ? schema.required.map(String) : [];
   const required = new Set(requiredList);
 
-  const tProperties: Record<string, TSchema> = {};
+  const tProperties: Record<string, TSchema> = Object.create(null);
   for (const [key, sub] of Object.entries(properties)) {
     const node =
       sub === false
