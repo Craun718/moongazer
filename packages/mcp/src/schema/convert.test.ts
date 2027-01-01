@@ -182,6 +182,30 @@ describe("inputSchemaToTypeBox - shape", () => {
     expect(() => Value.Assert(t, { ...(args as object), optional: {} })).toThrow();
   });
 
+  it("preserves nested object annotations without skipping validation and defaults", () => {
+    const settings = {
+      type: "object",
+      properties: { city: { type: "string" }, country: { type: "string", default: "CN" } },
+      required: ["city"],
+      examples: [{ city: "Beijing" }],
+      $comment: "Example location",
+      deprecated: false,
+      readOnly: false,
+      writeOnly: false,
+    };
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: { settings },
+    });
+    expect(json(t).properties.settings).toEqual(settings);
+    expect(Value.Default(t, { settings: { city: "Beijing" } })).toEqual({
+      settings: { city: "Beijing", country: "CN" },
+    });
+    expect(() => Value.Assert(t, { settings: { city: "Beijing" } })).not.toThrow();
+    expect(() => Value.Assert(t, { settings: { city: 1 } })).toThrow();
+    expect(() => Value.Assert(t, { settings: {} })).toThrow();
+  });
+
   it("validates schema-valued additionalProperties recursively", () => {
     const t = inputSchemaToTypeBox({
       type: "object",

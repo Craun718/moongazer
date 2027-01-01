@@ -91,6 +91,11 @@ const OBJECT_OPT_KEYS = [
   "description",
   "default",
   "title",
+  "examples",
+  "$comment",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
 ] as const;
 
 /** A literal for a JSON `const`/`enum` value, choosing the right TypeBox node. */
