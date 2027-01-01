@@ -273,37 +273,118 @@ describe("createAgent", () => {
     expect(events.at(-1)).toMatchObject({ type: "done" });
   });
 
-  it("tolerates malformed JSON tool-call arguments", async () => {
-    let received: unknown = undefined;
-    const transport = scriptedTransport([
-      [
-        // Truncated JSON: parseArgs catches and falls back to {}.
-        { type: "tool_calls", calls: [{ id: "c1", name: "inc", arguments: '{"n":' }] },
-      ],
-      [{ type: "content", delta: "ok" }],
-    ]);
-    const agent = createAgent({
-      transport,
-      tools: [
-        {
-          name: "inc",
-          description: "increment",
-          parameters: Type.Object({ n: Type.Number({ default: 5 }) }),
-          execute: (args) => {
-            received = args;
-            return "ok";
+  it.each([
+    { arguments: '{"n":', reason: "tool_calls" },
+    { arguments: '{"n":', reason: "length" },
+    { arguments: "{}", reason: "length" },
+  ])(
+    "does not execute malformed or truncated tool calls (%o)",
+    async ({ arguments: args, reason }) => {
+      let received: unknown = undefined;
+      const transport = scriptedTransport([
+        [
+          { type: "tool_calls", calls: [{ id: "c1", name: "inc", arguments: args }] },
+          { type: "finish", reason },
+        ],
+        [{ type: "content", delta: "ok" }],
+      ]);
+      const agent = createAgent({
+        transport,
+        tools: [
+          {
+            name: "inc",
+            description: "increment",
+            parameters: Type.Object({ n: Type.Number({ default: 5 }) }),
+            execute: (args) => {
+              received = args;
+              return "ok";
+            },
           },
+        ],
+      });
+
+      const events = await runToCompletion(agent, [{ role: "user", content: "go" }]);
+
+      expect(received).toBeUndefined();
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "tool_result",
+          result: expect.stringContaining("<tool_error"),
+        }),
+      );
+      expect(events.some((e) => e.type === "error")).toBe(false);
+      expect(events.at(-1)).toMatchObject({ type: "done" });
+    },
+  );
+
+  it.each([
+    { original: '{"n":', replacement: '{"n":7}', mode: "calls", expected: 7 },
+    { original: '{"n":', replacement: '{"n":7}', mode: "message", expected: 7 },
+    { original: '{"n":', replacement: '{"n":', mode: "calls", expected: undefined },
+    { original: "{}", replacement: "{}", mode: "calls", expected: undefined },
+    { original: "{}", replacement: "{ }", mode: "calls", expected: undefined },
+    { original: '{"n":', replacement: '{"n":7}', mode: "observe", expected: undefined },
+    { original: '{"n":', replacement: "", mode: "calls", expected: undefined },
+    { original: '{"n":', replacement: '{"n":"bad"}', mode: "calls", expected: undefined },
+  ])(
+    "only accepts explicit, valid hook repairs to malformed length responses (%o)",
+    async ({ original, replacement, mode, expected }) => {
+      const received: number[] = [];
+      const agent = createAgent({
+        transport: scriptedTransport([
+          [
+            {
+              type: "tool_calls",
+              calls: [
+                { id: "c1", name: "inc", arguments: original },
+                { id: "c2", name: "inc", arguments: "{}" },
+              ],
+            },
+            { type: "finish", reason: "length" },
+          ],
+          [{ type: "content", delta: "ok" }],
+        ]),
+        tools: [
+          defineTool({
+            name: "inc",
+            description: "",
+            parameters: Type.Object({ n: Type.Number({ default: 5 }) }),
+            execute: ({ n }) => {
+              received.push(n);
+              return "ok";
+            },
+          }),
+        ],
+      });
+
+      const events = await runWithHooks(agent, [{ role: "user", content: "go" }], {
+        afterModelResponse: ({ toolCalls, message, finishReason }) => {
+          if (finishReason !== "length") return;
+          const calls = [{ ...toolCalls[0]!, arguments: replacement }, { ...toolCalls[1]! }];
+          if (mode === "message") return { message: { ...message, toolCalls: calls } };
+          if (mode === "calls") return { toolCalls: calls };
+          toolCalls[0]!.arguments = replacement;
         },
-      ],
-    });
+      });
 
-    const events = await runToCompletion(agent, [{ role: "user", content: "go" }]);
-
-    // Bad JSON degraded to {} (not leaked to execute), then Cast filled the default.
-    expect(received).toEqual({ n: 5 });
-    expect(events.some((e) => e.type === "error")).toBe(false);
-    expect(events.at(-1)).toMatchObject({ type: "done" });
-  });
+      expect(received).toEqual(expected === undefined ? [] : [expected]);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "tool_result",
+          id: "c1",
+          result: expected === undefined ? expect.stringContaining("<tool_error") : "ok",
+        }),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "tool_result",
+          id: "c2",
+          result: expect.stringContaining("Tool call was truncated"),
+        }),
+      );
+      expect(events.at(-1)).toMatchObject({ type: "done" });
+    },
+  );
 
   it("tolerates a non-JSON / empty arguments string (broken model output)", async () => {
     let received: unknown = undefined;

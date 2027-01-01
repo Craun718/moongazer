@@ -53,13 +53,22 @@ function isStopResult(value: unknown): value is StopResult {
   return typeof value === "object" && value !== null && (value as { stop?: unknown }).stop === true;
 }
 
-/** Parse JSON tool-call arguments, tolerating empty/invalid payloads. */
 function parseArgs(raw: string): Record<string, unknown> {
   if (!raw) return {};
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    return {};
+    throw new Error("Invalid JSON tool-call arguments");
+  }
+}
+
+function hasMalformedArgs(raw: string): boolean {
+  if (!raw.trim()) return false;
+  try {
+    parseArgs(raw);
+    return false;
+  } catch {
+    return true;
   }
 }
 
@@ -291,10 +300,11 @@ export function createAgent(options: AgentOptions): Agent {
         const executeCall = async (
           call: ToolCallPart,
           executionTools: Map<string, AgentTool>,
+          finishReason?: string,
         ): Promise<{ result: string; durationMs: number }> => {
           const startedAt = Date.now();
           const tool = executionTools.get(call.name);
-          let args = parseArgs(call.arguments);
+          let args: Record<string, unknown> = {};
           let error: unknown;
           let shortCircuited = false;
           let result: string | undefined;
@@ -307,6 +317,8 @@ export function createAgent(options: AgentOptions): Agent {
 
           try {
             throwIfAborted();
+            if (finishReason === "length") throw new Error("Tool call was truncated");
+            args = parseArgs(call.arguments);
             if (tool) args = prepareArgs(call.name, tool, args);
 
             for (const hook of beforeHooks) {
@@ -504,6 +516,9 @@ export function createAgent(options: AgentOptions): Agent {
               content: roundContent || null,
               toolCalls: roundCalls.length > 0 ? roundCalls : undefined,
             };
+            const originalCalls =
+              finishReason === "length" ? roundCalls.map((call) => ({ ...call })) : [];
+            let replacements: ToolCallPart[] = [];
             let finalCalls = [...roundCalls];
             for (const hook of getHooks("afterModelResponse")) {
               const outcome = await hook({
@@ -530,6 +545,12 @@ export function createAgent(options: AgentOptions): Agent {
                   toolCalls: finalCalls.length > 0 ? finalCalls : undefined,
                 };
               }
+              if (
+                finishReason === "length" &&
+                (outcome?.toolCalls !== undefined || outcome?.message?.toolCalls !== undefined)
+              ) {
+                replacements = finalCalls.map((call) => ({ ...call }));
+              }
             }
 
             const finalMessage: AgentMessage = {
@@ -548,7 +569,25 @@ export function createAgent(options: AgentOptions): Agent {
 
             const results: string[] = [];
             const outcomes = await Promise.all(
-              roundCalls.map((call) => executeCall(call, executionTools)),
+              roundCalls.map((call) => {
+                // Only an explicitly returned correction of malformed JSON can
+                // clear the length guard; complete-looking original JSON stays rejected.
+                const originals = originalCalls.filter((original) => original.id === call.id);
+                const original = originals.length === 1 ? originals[0] : undefined;
+                const repaired =
+                  original &&
+                  original.name === call.name &&
+                  hasMalformedArgs(original.arguments) &&
+                  call.arguments.trim() !== "" &&
+                  call.arguments !== original.arguments &&
+                  replacements.some(
+                    (replacement) =>
+                      replacement.id === call.id &&
+                      replacement.name === call.name &&
+                      replacement.arguments === call.arguments,
+                  );
+                return executeCall(call, executionTools, repaired ? undefined : finishReason);
+              }),
             );
             for (let index = 0; index < roundCalls.length; index += 1) {
               const call = roundCalls[index]!;

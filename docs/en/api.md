@@ -172,6 +172,7 @@ interface ToolHooks<T extends TObject = TObject> {
 Key rules:
 
 - Hook inputs use readonly arrays; return replacement arrays instead of mutating inputs.
+- A length-truncated response does not execute its tool calls unless `afterModelResponse` explicitly returns corrected, nonempty JSON for a previously malformed call with the same ID and name. Complete-looking original arguments remain rejected, and repaired arguments follow the usual validation and execution hooks.
 - `beforeModelRequest` messages affect only that provider request and are not added to the transcript.
 - `beforeModelRequest` tools are both advertised and used for execution lookup.
 - Returned tool lists cannot contain duplicate names.
