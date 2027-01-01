@@ -1,4 +1,4 @@
-import { Type } from "@sinclair/typebox";
+import { Type, TypeGuard } from "@sinclair/typebox";
 import type {
   ArrayOptions,
   IntegerOptions,
@@ -244,7 +244,28 @@ function convertArray(schema: JsonSchema, defs: Defs, stack: Set<string>): TSche
       : isJsonObject(items)
         ? convertNode(items, defs, stack)
         : Type.Unknown();
-  return Type.Array(itemNode, pick<ArrayOptions>(schema, ARRAY_OPT_KEYS));
+  const options = pick<ArrayOptions>(schema, ARRAY_OPT_KEYS);
+  // Only convert simple contains schemas; positional and zero-match cases
+  // require different validation, and nested references need separate design.
+  if (schema.minContains !== 0 && !("prefixItems" in schema)) {
+    const contains = schema.contains;
+    const node =
+      contains === false
+        ? Type.Never()
+        : contains === true
+          ? Type.Unknown()
+          : isJsonObject(contains) &&
+              !("$ref" in contains) &&
+              Object.values(contains).every((value) => value === null || typeof value !== "object")
+            ? convertNode(contains, defs, stack)
+            : undefined;
+    if (node && (!TypeGuard.IsUnknown(node) || contains === true)) {
+      options.contains = node;
+      if (typeof schema.minContains === "number") options.minContains = schema.minContains;
+      if (typeof schema.maxContains === "number") options.maxContains = schema.maxContains;
+    }
+  }
+  return Type.Array(itemNode, options);
 }
 
 /** Convert an object schema (the only shape allowed at the top level). */
@@ -255,9 +276,12 @@ function convertObject(schema: JsonSchema, defs: Defs, stack: Set<string>): TObj
 
   const tProperties: Record<string, TSchema> = {};
   for (const [key, sub] of Object.entries(properties)) {
-    const node = isJsonObject(sub)
-      ? convertNode(sub, defs, stack)
-      : Type.Unknown({} as SchemaOptions);
+    const node =
+      sub === false
+        ? Type.Never()
+        : isJsonObject(sub)
+          ? convertNode(sub, defs, stack)
+          : Type.Unknown();
     tProperties[key] = required.has(key) ? node : Type.Optional(node);
   }
   const options = pick<ObjectOptions>(schema, OBJECT_OPT_KEYS);

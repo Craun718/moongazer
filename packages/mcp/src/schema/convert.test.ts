@@ -178,6 +178,50 @@ describe("inputSchemaToTypeBox - shape", () => {
     ).not.toThrow();
   });
 
+  it("preserves boolean property schemas and validates nested values", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: {
+        settings: { type: "object", properties: { allowed: true, blocked: false } },
+      },
+    });
+    expect(json(t).properties.settings.properties).toEqual({
+      allowed: {},
+      blocked: { not: {} },
+    });
+    expect(() => Value.Assert(t, { settings: { allowed: "sample" } })).not.toThrow();
+    expect(() => Value.Assert(t, { settings: { blocked: "sample" } })).toThrow();
+  });
+
+  it("preserves and validates supported contains constraints in nullable arrays", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: {
+        colors: {
+          type: ["array", "null"],
+          items: { type: "string" },
+          contains: { const: "blue" },
+          minContains: 1,
+          maxContains: 2,
+          minItems: 1,
+        },
+      },
+    });
+    expect(json(t).properties.colors.anyOf[0]).toMatchObject({
+      type: "array",
+      items: { type: "string" },
+      contains: { const: "blue", type: "string" },
+      minContains: 1,
+      maxContains: 2,
+      minItems: 1,
+    });
+    expect(() => Value.Assert(t, { colors: ["red", "blue"] })).not.toThrow();
+    expect(() => Value.Assert(t, { colors: null })).not.toThrow();
+    expect(() => Value.Assert(t, { colors: ["red"] })).toThrow();
+    expect(() => Value.Assert(t, { colors: ["blue", "blue", "blue"] })).toThrow();
+    expect(() => Value.Assert(t, { colors: ["blue", 1] })).toThrow();
+  });
+
   it("retains nullable empty-array semantics for items:false", () => {
     const t = inputSchemaToTypeBox({
       type: "object",
