@@ -22,6 +22,37 @@ describe("inputSchemaToTypeBox - shape", () => {
     });
   });
 
+  it("preserves own property schemas in top-level and nested dictionaries", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        metadata: {
+          type: "object",
+          properties: { count: { type: "integer" }, label: { type: "string" } },
+          required: ["count"],
+        },
+      },
+      required: ["title", "metadata"],
+    });
+    expect(Object.getPrototypeOf(t.properties)).toBeNull();
+    expect(Object.getPrototypeOf(t.properties.metadata!.properties)).toBeNull();
+    expect(json(t)).toEqual({
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        metadata: {
+          type: "object",
+          properties: { count: { type: "integer" }, label: { type: "string" } },
+          required: ["count"],
+        },
+      },
+      required: ["title", "metadata"],
+    });
+    expect(() => Value.Assert(t, { title: "sample", metadata: { count: 1 } })).not.toThrow();
+    expect(() => Value.Assert(t, { title: "sample", metadata: {} })).toThrow();
+  });
+
   it("omits `required` when every property is optional", () => {
     const t = inputSchemaToTypeBox({
       type: "object",
@@ -120,6 +151,140 @@ describe("inputSchemaToTypeBox - shape", () => {
       required: ["city"],
       properties: { city: { type: "string" } },
     });
+  });
+
+  it("validates nested objects, object array items and resolved refs", () => {
+    const address = {
+      type: "object",
+      properties: { city: { type: "string" }, country: { type: "string", default: "CN" } },
+      required: ["city"],
+    };
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      $defs: { Address: address },
+      properties: {
+        addr: address,
+        rows: { type: "array", items: { $ref: "#/$defs/Address" } },
+        optional: { ...address, type: ["object", "null"] },
+      },
+      required: ["addr", "rows"],
+    });
+    expect(() => Value.Assert(t, { addr: {}, rows: [] })).toThrow();
+    expect(() => Value.Assert(t, { addr: 7, rows: [] })).toThrow();
+    expect(() => Value.Assert(t, { addr: { city: "Beijing" }, rows: [{ city: 7 }] })).toThrow();
+    const args = Value.Default(t, { addr: { city: "Beijing" }, rows: [{ city: "Shanghai" }] });
+    expect(args).toEqual({
+      addr: { city: "Beijing", country: "CN" },
+      rows: [{ city: "Shanghai", country: "CN" }],
+    });
+    expect(() => Value.Assert(t, args)).not.toThrow();
+    expect(() => Value.Assert(t, { ...(args as object), optional: null })).not.toThrow();
+    expect(() => Value.Assert(t, { ...(args as object), optional: {} })).toThrow();
+  });
+
+  it("preserves nested object annotations without skipping validation and defaults", () => {
+    const settings = {
+      type: "object",
+      properties: { city: { type: "string" }, country: { type: "string", default: "CN" } },
+      required: ["city"],
+      examples: [{ city: "Beijing" }],
+      $comment: "Example location",
+      deprecated: false,
+      readOnly: false,
+      writeOnly: false,
+    };
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: { settings },
+    });
+    expect(json(t).properties.settings).toEqual(settings);
+    expect(Value.Default(t, { settings: { city: "Beijing" } })).toEqual({
+      settings: { city: "Beijing", country: "CN" },
+    });
+    expect(() => Value.Assert(t, { settings: { city: "Beijing" } })).not.toThrow();
+    expect(() => Value.Assert(t, { settings: { city: 1 } })).toThrow();
+    expect(() => Value.Assert(t, { settings: {} })).toThrow();
+  });
+
+  it("validates schema-valued additionalProperties recursively", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: {
+        labels: { type: "object", additionalProperties: { type: "string" } },
+        closed: { type: "object", additionalProperties: false },
+      },
+    });
+    expect(() => Value.Assert(t, { labels: { en: "hello" }, closed: {} })).not.toThrow();
+    expect(() => Value.Assert(t, { labels: { en: 1 } })).toThrow();
+    expect(() => Value.Assert(t, { closed: { extra: 1 } })).toThrow();
+  });
+
+  it("preserves unsupported nested object constraints in the model schema", () => {
+    const required = { type: "object", required: ["city"] };
+    const propertyNames = { type: "object", propertyNames: { pattern: "^[a-z]+$" } };
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: { required, propertyNames },
+    });
+    expect(json(t).properties.required).toEqual(required);
+    expect(json(t).properties.propertyNames).toEqual(propertyNames);
+    expect(() =>
+      Value.Assert(t, { required: { city: "Beijing" }, propertyNames: { label: 1 } }),
+    ).not.toThrow();
+  });
+
+  it("preserves boolean property schemas and validates nested values", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: {
+        settings: { type: "object", properties: { allowed: true, blocked: false } },
+      },
+    });
+    expect(json(t).properties.settings.properties).toEqual({
+      allowed: {},
+      blocked: { not: {} },
+    });
+    expect(() => Value.Assert(t, { settings: { allowed: "sample" } })).not.toThrow();
+    expect(() => Value.Assert(t, { settings: { blocked: "sample" } })).toThrow();
+  });
+
+  it("preserves and validates supported contains constraints in nullable arrays", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: {
+        colors: {
+          type: ["array", "null"],
+          items: { type: "string" },
+          contains: { const: "blue" },
+          minContains: 1,
+          maxContains: 2,
+          minItems: 1,
+        },
+      },
+    });
+    expect(json(t).properties.colors.anyOf[0]).toMatchObject({
+      type: "array",
+      items: { type: "string" },
+      contains: { const: "blue", type: "string" },
+      minContains: 1,
+      maxContains: 2,
+      minItems: 1,
+    });
+    expect(() => Value.Assert(t, { colors: ["red", "blue"] })).not.toThrow();
+    expect(() => Value.Assert(t, { colors: null })).not.toThrow();
+    expect(() => Value.Assert(t, { colors: ["red"] })).toThrow();
+    expect(() => Value.Assert(t, { colors: ["blue", "blue", "blue"] })).toThrow();
+    expect(() => Value.Assert(t, { colors: ["blue", 1] })).toThrow();
+  });
+
+  it("retains nullable empty-array semantics for items:false", () => {
+    const t = inputSchemaToTypeBox({
+      type: "object",
+      properties: { empty: { type: ["array", "null"], items: false } },
+    });
+    expect(() => Value.Assert(t, { empty: [] })).not.toThrow();
+    expect(() => Value.Assert(t, { empty: null })).not.toThrow();
+    expect(() => Value.Assert(t, { empty: [1] })).toThrow();
   });
 
   it("preserves additionalProperties:false", () => {

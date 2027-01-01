@@ -1,4 +1,4 @@
-import { Type } from "@sinclair/typebox";
+import { Type, TypeGuard } from "@sinclair/typebox";
 import type {
   ArrayOptions,
   IntegerOptions,
@@ -91,6 +91,11 @@ const OBJECT_OPT_KEYS = [
   "description",
   "default",
   "title",
+  "examples",
+  "$comment",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
 ] as const;
 
 /** A literal for a JSON `const`/`enum` value, choosing the right TypeBox node. */
@@ -175,7 +180,7 @@ function convertNode(schema: JsonSchema, defs: Defs, stack: Set<string>): TSchem
   // `type: ["string", "null"]` etc. -> union of the listed types. Each member
   // gets a single `type` so constraints (minLength, ...) land on the right leaf.
   if (Array.isArray(type)) {
-    const members = type.map((t) => leafForType(String(t), { ...schema, type: String(t) }));
+    const members = type.map((t) => convertNode({ ...schema, type: String(t) }, defs, stack));
     return members.length === 0
       ? Type.Unknown(annotations(schema))
       : members.length === 1
@@ -185,6 +190,20 @@ function convertNode(schema: JsonSchema, defs: Defs, stack: Set<string>): TSchem
 
   if (typeof type === "string") {
     if (type === "array") return convertArray(schema, defs, stack);
+    if (type === "object") {
+      // Fall back to the original schema when Type.Object would drop constraints.
+      const properties = isJsonObject(schema.properties) ? schema.properties : {};
+      const supported = new Set<string>(["type", "properties", "required", ...OBJECT_OPT_KEYS]);
+      if (
+        Object.keys(schema).some((key) => !supported.has(key)) ||
+        (Array.isArray(schema.required) &&
+          schema.required.some(
+            (key) => !Object.prototype.hasOwnProperty.call(properties, String(key)),
+          ))
+      )
+        return Type.Unknown(schema as SchemaOptions);
+      return convertObject(schema, defs, stack);
+    }
     return leafForType(type, schema);
   }
 
@@ -224,8 +243,34 @@ function convertArray(schema: JsonSchema, defs: Defs, stack: Set<string>): TSche
     // keep the schema verbatim so it round-trips to the model.
     return Type.Unknown(schema as SchemaOptions);
   }
-  const itemNode = isJsonObject(items) ? convertNode(items, defs, stack) : Type.Unknown(); // missing/true `items` -> any element allowed
-  return Type.Array(itemNode, pick<ArrayOptions>(schema, ARRAY_OPT_KEYS));
+  const itemNode =
+    items === false
+      ? Type.Never()
+      : isJsonObject(items)
+        ? convertNode(items, defs, stack)
+        : Type.Unknown();
+  const options = pick<ArrayOptions>(schema, ARRAY_OPT_KEYS);
+  // Only convert simple contains schemas; positional and zero-match cases
+  // require different validation, and nested references need separate design.
+  if (schema.minContains !== 0 && !("prefixItems" in schema)) {
+    const contains = schema.contains;
+    const node =
+      contains === false
+        ? Type.Never()
+        : contains === true
+          ? Type.Unknown()
+          : isJsonObject(contains) &&
+              !("$ref" in contains) &&
+              Object.values(contains).every((value) => value === null || typeof value !== "object")
+            ? convertNode(contains, defs, stack)
+            : undefined;
+    if (node && (!TypeGuard.IsUnknown(node) || contains === true)) {
+      options.contains = node;
+      if (typeof schema.minContains === "number") options.minContains = schema.minContains;
+      if (typeof schema.maxContains === "number") options.maxContains = schema.maxContains;
+    }
+  }
+  return Type.Array(itemNode, options);
 }
 
 /** Convert an object schema (the only shape allowed at the top level). */
@@ -234,14 +279,21 @@ function convertObject(schema: JsonSchema, defs: Defs, stack: Set<string>): TObj
   const requiredList = Array.isArray(schema.required) ? schema.required.map(String) : [];
   const required = new Set(requiredList);
 
-  const tProperties: Record<string, TSchema> = {};
+  const tProperties: Record<string, TSchema> = Object.create(null);
   for (const [key, sub] of Object.entries(properties)) {
-    const node = isJsonObject(sub)
-      ? convertNode(sub, defs, stack)
-      : Type.Unknown({} as SchemaOptions);
+    const node =
+      sub === false
+        ? Type.Never()
+        : isJsonObject(sub)
+          ? convertNode(sub, defs, stack)
+          : Type.Unknown();
     tProperties[key] = required.has(key) ? node : Type.Optional(node);
   }
-  return Type.Object(tProperties, pick<ObjectOptions>(schema, OBJECT_OPT_KEYS));
+  const options = pick<ObjectOptions>(schema, OBJECT_OPT_KEYS);
+  if (isJsonObject(schema.additionalProperties)) {
+    options.additionalProperties = convertNode(schema.additionalProperties, defs, stack);
+  }
+  return Type.Object(tProperties, options);
 }
 
 /**
